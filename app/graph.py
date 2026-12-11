@@ -107,10 +107,29 @@ async def act_node(state: AgentState) -> str:
 
 async def judge_node(state: AgentState) -> str:
     """LLM-as-a-judge: a second model call checks the draft against the evidence."""
-    # TODO (Stage 5, stretch): replace this placeholder with an LLM-as-a-judge check.
-    state.log("judge", "skipped (Stage 5 not built yet)")
-    return "answer"
+    # 1. Collect the evidence: one line per tool call
+    evidence = "\n".join(
+        f"- {c.tool}({c.arguments}) -> {c.result_preview}" for c in state.tool_calls
+    ) or "- (no tools called)"
 
+    # 2. Give the judge everything it needs
+    prompt = f"Question: {state.question}\n\nTool results:\n{evidence}\n\nDraft answer:\n{state.draft_answer}"
+
+    # 3. Ask it to fill in the Verdict form
+    state.verdict = await llm.parse(JUDGE_INSTRUCTIONS, prompt, Verdict)
+    state.log("judge", f"grounded={state.verdict.grounded} score={state.verdict.score}: {state.verdict.feedback}")
+
+    # 4. Rejected AND we still have a retry left? → send it back
+    if not state.verdict.grounded and state.revisions < MAX_REVISIONS:
+        state.revisions += 1
+        state.messages.append({
+            "role": "user",
+            "content": f"A reviewer rejected your answer: {state.verdict.feedback} Use the tools to fix it.",
+        })
+        return "act"
+
+    # 5. Approved (or out of retries) → finish
+    return "answer"
 
 async def answer_node(state: AgentState) -> str:
     """Finish: copy the draft into the final answer."""
