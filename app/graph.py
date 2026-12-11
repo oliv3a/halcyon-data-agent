@@ -60,9 +60,41 @@ async def plan_node(state: AgentState) -> str:
 
 async def act_node(state: AgentState) -> str:
     """ReAct: the model Reasons, picks a tool (Act), we run it, it reads the result (Observe). Repeat."""
-    # TODO (Stage 2): see .agents/skills/workshop-stage/references/stage-2.md
-    raise NotImplementedError("Stage 2: act_node (the ReAct loop)")
+    for round_number in range(1, MAX_TOOL_ROUNDS + 1):
+        # 1. Ask the AI: tool or answer?
+        response = await llm.respond(AGENT_INSTRUCTIONS, state.messages, tool_schemas())
+        state.messages.extend(response.output)   # remember what the AI said
 
+        # 2. Did it ask for any tools?
+        calls = [item for item in response.output if item.type == "function_call"]
+
+        # 3. No tools → it's answering. Done!
+        if not calls:
+            state.draft_answer = response.output_text
+            state.log("act", f"answered after {round_number - 1} tool round(s)")
+            return "judge"
+
+        # 4. Run each tool it asked for
+        for call in calls:
+            result = await asyncio.to_thread(run_tool, call.name, call.arguments)
+            result_text = json.dumps(result, default=str)
+
+            state.messages.append({
+                "type": "function_call_output",
+                "call_id": call.call_id,
+                "output": result_text,
+            })
+            state.tool_calls.append(ToolCallRecord(
+                tool=call.name,
+                arguments=json.loads(call.arguments or "{}"),
+                result_preview=result_text[:400],
+            ))
+            state.log("act", f"called {call.name}")
+
+    # 5. Ran out of rounds
+    state.draft_answer = "I ran out of tool rounds before reaching an answer. Try a narrower question."
+    state.log("act", "stopped: tool round limit reached")
+    return "judge"
 
 async def judge_node(state: AgentState) -> str:
     """LLM-as-a-judge: a second model call checks the draft against the evidence."""
