@@ -92,21 +92,50 @@ def apply_filters(rows: list[dict[str, Any]], filters: list[Filter]) -> list[dic
 def list_tables(args: ListTablesArgs) -> dict:
     """Return every table name with its description and row count."""
     # TODO (Stage 1): see .agents/skills/workshop-stage/references/stage-1.md
-    raise NotImplementedError("Stage 1: list_tables")
-
+    tables = []
+    for name, desc in TABLE_DESCRIPTIONS.items():
+        tables.append({
+            "name": name,
+            "description": desc,
+            "row_count": len(load_table(name)),
+        })
+    return {"tables": tables}
+   
 
 def describe_table(args: DescribeTableArgs) -> dict:
     """Return column metadata: name, type, and up to 3 example values."""
-    # TODO (Stage 1)
-    raise NotImplementedError("Stage 1: describe_table")
+    rows = load_table(args.table)
+    columns = []
+    for col in rows[0]:
+        values = [row[col] for row in rows]
+
+        if all(isinstance(v,(int,float)) for v in values):
+            col_type = "number"
+        else:
+            col_type = "text"
+        examples = []
+        for v in values:
+            if v not in examples:
+                examples.append(v)
+            if len(examples) >= 3:
+                break
+        columns.append({
+            "name": col,
+            "type": col_type,
+            "examples": examples,
+        })
+    return {"table": args.table, "row_count": len(load_table(args.table)), "columns": columns}
 
 
 def read_rows(args: ReadRowsArgs) -> dict:
     """Return filtered rows, capped at args.limit."""
-    # TODO (Stage 1)
-    raise NotImplementedError("Stage 1: read_rows")
-
-
+    rows = load_table(args.table)
+    filtered = apply_filters(rows,args.filters)
+    return{
+        "table": args.table,
+        "matched": len(filtered),
+        "rows": filtered[: args.limit],
+    }
 # --- Stage 3: feature engineering -------------------------------------------
 
 def compute(args: ComputeArgs) -> dict:
