@@ -215,9 +215,31 @@ def compute(args: ComputeArgs) -> dict:
 
 def predict_sentiment(args: PredictSentimentArgs) -> dict:
     """Run the sentiment model over feedback comments and summarise the labels."""
-    # TODO (Stage 4)
-    raise NotImplementedError("Stage 4: predict_sentiment")
+    # 1. Get matching feedback rows (e.g. only SIN-MNL), capped at the limit
+    rows = apply_filters(load_table("feedback"), args.filters)[: args.limit]
 
+    # 2. Send just the comment text to the model
+    predictions, source = classify_comments([r["comment"] for r in rows])
+
+    # 3. Pair each row with its prediction
+    per_row = []
+    for r, p in zip(rows, predictions):
+        per_row.append({"feedback_id": r["feedback_id"], "route": r["route"],
+                        "label": p["label"], "score": p["score"]})
+
+    # 4. Count labels, e.g. {"POSITIVE": 5, "NEGATIVE": 3}
+    counts = {}
+    for p in per_row:
+        counts[p["label"]] = counts.get(p["label"], 0) + 1
+
+    total = len(per_row)
+    return {
+        "model_source": source,
+        "rows_scored": total,
+        "counts": counts,
+        "share_negative": round(counts.get("NEGATIVE", 0) / total, 3) if total else 0.0,
+        "predictions": per_row,
+    }
 
 # ---------------------------------------------------------------------------
 # 3. Tool registry (given)
