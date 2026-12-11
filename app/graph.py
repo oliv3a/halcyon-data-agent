@@ -51,10 +51,19 @@ feedback = one sentence telling the agent what to fix, or 'Looks good.'"""
 
 async def plan_node(state: AgentState) -> str:
     """Chain-of-thought made visible: write a structured plan before acting."""
-    # TODO (Stage 3): replace this placeholder with a real structured plan from llm.parse.
-    # For now we skip planning and pass the question straight to the act node.
-    state.messages = [{"role": "user", "content": state.question}]
-    state.log("plan", "skipped (Stage 3 not built yet)")
+    # 1. Ask the AI to fill in the Plan form
+    state.plan = await llm.parse(PLANNER_INSTRUCTIONS, state.question, Plan)
+
+    # 2. Log it so the UI can show the plan
+    state.log("plan", "; ".join(f"{s.step}. {s.tool}: {s.purpose}" for s in state.plan.steps))
+
+    # 3. Start the conversation with the question AND the plan
+    state.messages = [{
+        "role": "user",
+        "content": f"Question: {state.question}\n\nPlan:\n{state.plan.model_dump_json(indent=2)}",
+    }]
+
+    # 4. Move on to the next node
     return "act"
 
 

@@ -137,6 +137,29 @@ def read_rows(args: ReadRowsArgs) -> dict:
         "rows": filtered[: args.limit],
     }
 # --- Stage 3: feature engineering -------------------------------------------
+def _operand(row: dict, token: str) -> float:
+    """A column name -> that row's value. Otherwise a number like '1000'."""
+    if token in row:
+        return float(row[token])
+    try:
+        return float(token)
+    except ValueError:
+        raise ValueError(f"'{token}' is neither a column nor a number")
+
+
+def _aggregate(values: list[float], how: str) -> float:
+    """Squash a list of numbers into one: mean, sum, min, max or count."""
+    if how == "count":
+        return len(values)
+    if not values:
+        return 0.0
+    if how == "sum":
+        return round(sum(values), 4)
+    if how == "mean":
+        return round(sum(values) / len(values), 4)
+    if how == "min":
+        return min(values)
+    return max(values)    # the only option left
 
 def compute(args: ComputeArgs) -> dict:
     """Filter rows, add derived columns with arithmetic, then aggregate.
@@ -146,9 +169,47 @@ def compute(args: ComputeArgs) -> dict:
       group_by  route
       aggregate mean of load_factor
     """
-    # TODO (Stage 3): also add the _operand and _aggregate helpers directly above this function
-    raise NotImplementedError("Stage 3: compute")
+        # 1. Filtered rows, COPIED so we never change the original table
+    rows = [dict(r) for r in apply_filters(load_table(args.table), args.filters)]
 
+    # 2. Build each new column, row by row
+    for d in args.derive:
+        for row in rows:
+            a = _operand(row, d.left)
+            b = _operand(row, d.right)
+            if d.op == "add":
+                row[d.name] = a + b
+            elif d.op == "subtract":
+                row[d.name] = a - b
+            elif d.op == "multiply":
+                row[d.name] = a * b
+            else:  # divide
+                row[d.name] = a / b if b != 0 else 0.0
+
+    # 3. Check the column exists
+    if rows and args.column not in rows[0]:
+        raise ValueError(f"Unknown column '{args.column}'")
+
+    # 4. Aggregate: one number, or one per group
+    def value(r):
+        return 1.0 if args.aggregate == "count" else float(r[args.column])
+
+    if args.group_by is None:
+        result = _aggregate([value(r) for r in rows], args.aggregate)
+    else:
+        groups = {}
+        for r in rows:
+            key = str(r[args.group_by])
+            groups.setdefault(key, []).append(value(r))
+        result = {g: _aggregate(vals, args.aggregate) for g, vals in sorted(groups.items())}
+
+    return {
+        "rows_used": len(rows),
+        "derived_columns": [d.name for d in args.derive],
+        "aggregate": f"{args.aggregate}({args.column})",
+        "group_by": args.group_by,
+        "result": result,
+    }
 
 # --- Stage 4: predictive model ----------------------------------------------
 
